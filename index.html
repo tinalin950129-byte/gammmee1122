@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>賽博太空射擊 (Phaser + PixiJS)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Phaser 3 -->
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+    <!-- PixiJS 7 -->
+    <script src="https://cdn.jsdelivr.net/npm/pixi.js@7.4.2/dist/pixi.min.js"></script>
+    <!-- Tone.js 音效合成 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+    <!-- Google Font: Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background: radial-gradient(circle at top, #1e1b4b 0%, #060913 75%);
+            color: #f8fafc;
+            margin: 0;
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        #stage-wrapper {
+            position: relative;
+            width: 100%;
+            max-width: 720px;
+            aspect-ratio: 4 / 3;
+            background: #050814;
+            border-radius: 1.25rem;
+            overflow: hidden;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(139, 92, 246, 0.35);
+        }
+        @media (max-width: 640px) {
+            #stage-wrapper {
+                aspect-ratio: 3 / 4;
+            }
+        }
+        #phaser-layer, #pixi-layer {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+        #pixi-layer {
+            pointer-events: none;
+            z-index: 10;
+        }
+        #ui-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 20;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .interactive {
+            pointer-events: auto;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.25);
+        }
+        .game-btn {
+            transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease;
+        }
+        .game-btn:active {
+            transform: scale(0.95);
+        }
+        .neon-text {
+            text-shadow: 0 0 14px rgba(167, 139, 250, 0.85);
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center p-3 sm:p-5 gap-3">
+
+    <!-- 頂部標題與音效開關 -->
+    <header class="w-full max-w-[720px] flex items-center justify-between gap-2">
+        <div>
+            <h1 class="text-xl sm:text-2xl font-black tracking-wide bg-gradient-to-r from-cyan-300 via-violet-400 to-fuchsia-400 bg-clip-text text-transparent">
+                賽博太空射擊・Cyber Shooter
+            </h1>
+            <p class="text-xs text-slate-400">Phaser 3 物理碰撞引擎 × PixiJS 發光粒子爆炸層</p>
+        </div>
+        <button id="btn-sound" class="game-btn px-3 py-1.5 rounded-xl glass-panel text-xs font-bold text-cyan-300 hover:bg-slate-800">
+            🔊 音效：開
+        </button>
+    </header>
+
+    <!-- 遊戲主舞台 -->
+    <main id="stage-wrapper">
+        <div id="phaser-layer"></div>
+        <div id="pixi-layer"></div>
+
+        <!-- 介面疊加層 -->
+        <div id="ui-overlay">
+            <!-- 頂部 HUD -->
+            <div id="hud-bar" class="hidden w-full p-3 flex items-center justify-between bg-gradient-to-b from-slate-950/90 to-transparent">
+                <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs sm:text-sm font-bold">
+                    <span class="text-cyan-300">分數：<span id="hud-score">0</span></span>
+                    <span id="hud-hp" class="text-rose-400">HP：⚡⚡⚡</span>
+                    <span id="hud-wave" class="px-2 py-0.5 rounded-md bg-violet-600/70 text-violet-100 text-xs">波次 1</span>
+                </div>
+                <div class="flex items-center gap-2 interactive">
+                    <button id="btn-pause" class="game-btn px-2.5 py-1 rounded-lg glass-panel text-xs font-bold text-white hover:bg-slate-700">
+                        ⏸ 暫停
+                    </button>
+                    <button id="btn-restart" class="game-btn px-2.5 py-1 rounded-lg glass-panel text-xs font-bold text-emerald-300 hover:bg-slate-700">
+                        🔄 重來
+                    </button>
+                </div>
+            </div>
+
+            <!-- 即時操作引導橫幅 -->
+            <div id="guide-banner" class="hidden w-full flex justify-center px-3 pointer-events-none transition-opacity duration-500">
+                <div id="guide-text" class="px-4 py-1.5 rounded-full bg-slate-900/85 border border-cyan-400/50 text-xs sm:text-sm font-bold text-cyan-200 shadow-lg shadow-cyan-500/20 backdrop-blur-sm">
+                    🎯 目標：按住「空白鍵 / 滑鼠 / 觸控」射擊前方紅框敵機！
+                </div>
+            </div>
+
+            <!-- 開始畫面 -->
+            <div id="start-screen" class="interactive absolute inset-0 flex flex-col items-center justify-center p-5 text-center bg-slate-950/75 backdrop-blur-sm gap-4">
+                <div class="text-5xl">🚀</div>
+                <div>
+                    <h2 class="text-3xl sm:text-4xl font-black text-white neon-text mb-2">賽博太空射擊</h2>
+                    <p class="text-xs sm:text-sm text-slate-300 max-w-md leading-relaxed">
+                        駕駛戰機突破敵軍防線，累積 <span class="text-amber-300 font-bold">1,000 分</span> 迎戰最終紫晶母艦 Boss！
+                    </p>
+                </div>
+                <div class="glass-panel rounded-2xl px-5 py-3 text-xs text-slate-300 flex flex-col gap-1">
+                    <div>🖥️ <span class="text-cyan-300 font-bold">桌面操作</span>：方向鍵 / W A S D 全方向移動，空白鍵或滑鼠點擊射擊</div>
+                    <div>📱 <span class="text-pink-300 font-bold">手機操作</span>：手指拖曳戰機上下左右移動，按住畫面自動連射</div>
+                </div>
+                <button id="btn-start" class="game-btn px-8 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-400 to-violet-500 hover:from-cyan-300 hover:to-violet-400 text-slate-950 text-lg font-black shadow-lg shadow-violet-500/30">
+                    ▶ 開始出擊
+                </button>
+            </div>
+
+            <!-- 暫停畫面 -->
+            <div id="pause-screen" class="hidden interactive absolute inset-0 flex flex-col items-center justify-center bg-slate-950/75 backdrop-blur-sm gap-4">
+                <h2 class="text-3xl font-black text-white">遊戲已暫停</h2>
+                <div class="flex gap-3">
+                    <button id="btn-resume" class="game-btn px-6 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-black">
+                        ▶ 繼續戰鬥
+                    </button>
+                    <button id="btn-pause-restart" class="game-btn px-5 py-2.5 rounded-xl glass-panel text-white font-bold">
+                        🔄 重新開始
+                    </button>
+                </div>
+            </div>
+
+            <!-- Game Over / 勝利結算畫面 -->
+            <div id="gameover-screen" class="hidden interactive absolute inset-0 flex flex-col items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 text-center gap-3">
+                <h2 id="go-title" class="text-3xl sm:text-4xl font-black text-rose-400">GAME OVER</h2>
+                <p id="go-subtitle" class="text-sm text-slate-300">太空船被擊毀了！</p>
+                <div class="glass-panel rounded-2xl px-6 py-3 flex gap-6 my-1">
+                    <div>
+                        <div class="text-[11px] text-slate-400">本局分數</div>
+                        <div id="go-score" class="text-2xl font-black text-cyan-300">0</div>
+                    </div>
+                    <div>
+                        <div class="text-[11px] text-slate-400">歷史最高</div>
+                        <div id="go-best" class="text-2xl font-black text-amber-300">0</div>
+                    </div>
+                </div>
+                <button id="btn-go-restart" class="game-btn mt-1 px-7 py-3 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black">
+                    🔄 再次挑戰 (Restart)
+                </button>
+            </div>
+        </div>
+    </main>
+
+    <!-- 底部提示 -->
+    <footer class="w-full max-w-[720px] text-center text-xs text-slate-400">
+        提示：收集綠色能量結晶可修復 1 點護盾 (HP)！
+    </footer>
+
+    <script>
+    /**
+     * =========================================================
+     * 1. 遊戲參數設定 (集中管理，方便調整難度與速度)
+     * =========================================================
+     */
+    const GAME_CONFIG = {
+        width: 800,
+        height: 600,
+        playerSpeed: 460,
+        fireInterval: 170,      // 射擊冷卻 (ms)
+        bulletSpeed: 580,
+        initialHp: 3,
+        maxHp: 5,
+        bossTriggerScore: 1000, // 達到此分數召喚 Boss
+        bossHp: 22
+    };
+
+    /**
+     * =========================================================
+     * 2. Tone.js 合成音效管理器
+     * =========================================================
+     */
+    const SoundFX = {
+        enabled: true,
+        synth: null,
+        init() {
+            if (!this.synth && typeof Tone !== 'undefined') {
+                this.synth = new Tone.PolySynth(Tone.Synth, {
+                    oscillator: { type: 'triangle' },
+                    envelope: { attack: 0.008, decay: 0.1, sustain: 0.04, release: 0.14 }
+                }).toDestination();
+                this.synth.volume.value = -10;
+            }
+        },
+        play(type) {
+            if (!this.enabled) return;
+            try {
+                if (typeof Tone !== 'undefined' && Tone.context.state !== 'running') {
+                    Tone.start();
+                }
+                this.init();
+                if (!this.synth) return;
+                const now = Tone.now();
+                switch (type) {
+                    case 'shoot':
+                        this.synth.triggerAttackRelease('G5', '0.04', now);
+                        break;
+                    case 'hit':
+                        this.synth.triggerAttackRelease('C4', '0.05', now);
+                        break;
+                    case 'explode':
+                        this.synth.triggerAttackRelease('D2', '0.2', now);
+                        break;
+                    case 'heal':
+                        this.synth.triggerAttackRelease(['E5', 'B5'], '0.12', now);
+                        break;
+                    case 'win':
+                        this.synth.triggerAttackRelease(['C5', 'E5', 'G5', 'C6'], '0.22', now);
+                        break;
+                    case 'lose':
+                        this.synth.triggerAttackRelease('A2', '0.3', now);
+                        break;
+                }
+            } catch (e) {}
+        }
+    };
+
+    /**
+     * =========================================================
+     * 3. PixiJS 視覺特效層 (PixiFxLayer)
+     * 負責渲染發光粒子爆炸、推進器尾焰與通關彩帶
+     * =========================================================
+     */
+    class PixiFxLayer {
+        constructor(containerId) {
+            this.container = document.getElementById(containerId);
+            this.particles = [];
+            this.app = null;
+            this.init();
+        }
+
+        init() {
+            const w = this.container.clientWidth || 720;
+            const h = this.container.clientHeight || 540;
+            this.app = new PIXI.Application({
+                width: w,
+                height: h,
+                backgroundAlpha: 0,
+                antialias: true,
+                resolution: Math.min(window.devicePixelRatio || 1, 2),
+                autoDensity: true
+            });
+            this.container.appendChild(this.app.view);
+            this.app.view.style.width = '100%';
+            this.app.view.style.height = '100%';
+
+            this.fxContainer = new PIXI.Container();
+            this.app.stage.addChild(this.fxContainer);
+
+            this.app.ticker.add((delta) => {
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    const p = this.particles[i];
+                    p.g.x += p.vx * delta;
+                    p.g.y += p.vy * delta;
+                    p.vy += p.gravity * delta;
+                    p.life -= delta * p.decay;
+                    p.g.alpha = Math.max(0, p.life);
+                    p.g.scale.set(Math.max(0.1, p.life));
+                    if (p.life <= 0) {
+                        this.fxContainer.removeChild(p.g);
+                        p.g.destroy();
+                        this.particles.splice(i, 1);
+                    }
+                }
+            });
+
+            window.addEventListener('resize', () => this.resize());
+        }
+
+        resize() {
+            if (!this.app) return;
+            this.app.renderer.resize(
+                this.container.clientWidth || 720,
+                this.container.clientHeight || 540
+            );
+        }
+
+        mapCoords(normX, normY) {
+            return {
+                x: (normX / GAME_CONFIG.width) * this.app.renderer.width,
+                y: (normY / GAME_CONFIG.height) * this.app.renderer.height
+            };
+        }
+
+        // 爆炸粒子噴發
+        burst(normX, normY, color = 0x38bdf8, count = 20, speed = 5.5, gravity = 0.05) {
+            if (!this.app) return;
+            const pos = this.mapCoords(normX, normY);
+            for (let i = 0; i < count; i++) {
+                const g = new PIXI.Graphics();
+                g.beginFill(color);
+                g.drawCircle(0, 0, Math.random() * 4 + 1.8);
+                g.endFill();
+                g.x = pos.x;
+                g.y = pos.y;
+                const angle = Math.random() * Math.PI * 2;
+                const spd = (Math.random() * 0.7 + 0.3) * speed;
+                this.fxContainer.addChild(g);
+                this.particles.push({
+                    g,
+                    vx: Math.cos(angle) * spd,
+                    vy: Math.sin(angle) * spd,
+                    gravity,
+                    decay: 0.026,
+                    life: 1
+                });
+            }
+        }
+
+        // 戰機引擎推進尾焰粒子
+        thruster(normX, normY) {
+            if (!this.app || Math.random() > 0.65) return;
+            const pos = this.mapCoords(normX + (Math.random() - 0.5) * 10, normY);
+            const g = new PIXI.Graphics();
+            g.beginFill(0x22d3ee);
+            g.drawCircle(0, 0, Math.random() * 2.5 + 1.2);
+            g.endFill();
+            g.x = pos.x;
+            g.y = pos.y;
+            this.fxContainer.addChild(g);
+            this.particles.push({
+                g,
+                vx: (Math.random() - 0.5) * 0.8,
+                vy: Math.random() * 2.5 + 1.5,
+                gravity: 0,
+                decay: 0.06,
+                life: 0.85
+            });
+        }
+
+        celebrate() {
+            const colors = [0x38bdf8, 0xf472b6, 0xfacc15, 0x4ade80, 0xc084fc];
+            for (let i = 0; i < 5; i++) {
+                this.burst(130 + i * 135, 190, colors[i % colors.length], 24, 6.5, 0.12);
+            }
+        }
+
+        clear() {
+            for (const p of this.particles) {
+                this.fxContainer.removeChild(p.g);
+                p.g.destroy();
+            }
+            this.particles = [];
+        }
+    }
+
+    /**
+     * =========================================================
+     * 4. UI 狀態控制器
+     * =========================================================
+     */
+    const UI = {
+        startScreen: document.getElementById('start-screen'),
+        hud: document.getElementById('hud-bar'),
+        hudScore: document.getElementById('hud-score'),
+        hudHp: document.getElementById('hud-hp'),
+        hudWave: document.getElementById('hud-wave'),
+        guideBanner: document.getElementById('guide-banner'),
+        guideText: document.getElementById('guide-text'),
+        pauseScreen: document.getElementById('pause-screen'),
+        goScreen: document.getElementById('gameover-screen'),
+        goTitle: document.getElementById('go-title'),
+        goSubtitle: document.getElementById('go-subtitle'),
+        goScore: document.getElementById('go-score'),
+        goBest: document.getElementById('go-best'),
+
+        startPlaying() {
+            this.startScreen.classList.add('hidden');
+            this.pauseScreen.classList.add('hidden');
+            this.goScreen.classList.add('hidden');
+            this.hud.classList.remove('hidden');
+            this.updateHud(0, GAME_CONFIG.initialHp, '波次 1');
+            this.showGuide('🎯 目標：按「空白鍵 / 滑鼠」射擊上方敵機！← → 移動閃避', 6000);
+        },
+        showGuide(text, duration = 4000) {
+            if (!this.guideBanner || !this.guideText) return;
+            this.guideText.textContent = text;
+            this.guideBanner.classList.remove('hidden', 'opacity-0');
+            clearTimeout(this._guideTimer);
+            if (duration > 0) {
+                this._guideTimer = setTimeout(() => {
+                    this.guideBanner.classList.add('opacity-0');
+                }, duration);
+            }
+        },
+        updateHud(score, hp, waveLabel) {
+            this.hudScore.textContent = score;
+            this.hudHp.textContent = `HP：${'⚡'.repeat(Math.max(0, hp))}`;
+            if (waveLabel) this.hudWave.textContent = waveLabel;
+        },
+        showGameOver(score, isWin, subtitle) {
+            const bestKey = 'cyber_shooter_best';
+            const prevBest = parseInt(localStorage.getItem(bestKey) || '0', 10);
+            const best = Math.max(prevBest, score);
+            localStorage.setItem(bestKey, best);
+
+            this.goTitle.textContent = isWin ? 'VICTORY!' : 'GAME OVER';
+            this.goTitle.className = `text-3xl sm:text-4xl font-black ${isWin ? 'text-emerald-400' : 'text-rose-400'}`;
+            this.goSubtitle.textContent = subtitle;
+            this.goScore.textContent = score;
+            this.goBest.textContent = best;
+            this.goScreen.classList.remove('hidden');
+
+            if (isWin) {
+                SoundFX.play('win');
+                window.pixiFx.celebrate();
+            } else {
+                SoundFX.play('lose');
+            }
+        }
+    };
+
+    /**
+     * =========================================================
+     * 5. Phaser 3 太空射擊主場景 (SpaceShooterScene)
+     * =========================================================
+     */
+    class SpaceShooterScene extends Phaser.Scene {
+        constructor() {
+            super('SpaceShooterScene');
+        }
+
+        create() {
+            this.cameras.main.setBackgroundColor('#050814');
+            this.score = 0;
+            this.hp = GAME_CONFIG.initialHp;
+            this.wave = 1;
+            this.bossSpawned = false;
+            this.fireCooldown = 0;
+            this.alive = true;
+            this.firstKillDone = false;
+
+            // 1. 多層視差星空背景
+            this.stars = [];
+            for (let i = 0; i < 70; i++) {
+                const speed = Math.random() * 2.2 + 0.6;
+                const star = this.add.circle(
+                    Math.random() * GAME_CONFIG.width,
+                    Math.random() * GAME_CONFIG.height,
+                    speed > 2 ? 1.8 : 1.1,
+                    speed > 2 ? 0x38bdf8 : 0xcbd5e1,
+                    0.75
+                );
+                star.setData('speed', speed);
+                this.stars.push(star);
+            }
+
+            // 2. 玩家戰機（幾何組合繪製）
+            this.player = this.add.container(400, 530);
+            const wing = this.add.triangle(0, 4, -22, 16, 0, -18, 22, 16, 0x0284c7);
+            const core = this.add.triangle(0, 0, -10, 14, 0, -20, 10, 14, 0x38bdf8);
+            const cockpit = this.add.circle(0, 2, 4, 0xf8fafc);
+            this.player.add([wing, core, cockpit]);
+            this.physics.add.existing(this.player);
+            this.player.body.setSize(32, 32);
+            this.player.body.setOffset(-16, -16);
+            this.player.body.setCollideWorldBounds(true);
+
+            // 3. 物理群組：我方子彈、敵機、敵方子彈、修復道具
+            this.bullets = this.physics.add.group();
+            this.enemies = this.physics.add.group();
+            this.enemyBullets = this.physics.add.group();
+            this.powerups = this.physics.add.group();
+
+            // 4. 碰撞偵測
+            this.physics.add.overlap(this.bullets, this.enemies, this.onBulletHitEnemy, null, this);
+            this.physics.add.overlap(this.player, this.enemies, this.onPlayerHitEnemy, null, this);
+            this.physics.add.overlap(this.player, this.enemyBullets, this.onPlayerHitBullet, null, this);
+            this.physics.add.overlap(this.player, this.powerups, this.onCollectPowerup, null, this);
+
+            // 5. 鍵盤與觸控/滑鼠控制
+            this.cursors = this.input.keyboard.createCursorKeys();
+            this.keyW = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.W);
+            this.keyA = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.A);
+            this.keyS = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S);
+            this.keyD = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D);
+            this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+
+            this.input.on('pointermove', (pointer) => {
+                if (!this.alive || this.scene.isPaused()) return;
+                this.player.x = Phaser.Math.Clamp(pointer.x, 28, GAME_CONFIG.width - 28);
+                this.player.y = Phaser.Math.Clamp(pointer.y, 60, GAME_CONFIG.height - 28);
+            });
+
+            // 6. 敵機生成計時器
+            this.spawnTimer = this.time.addEvent({
+                delay: 900,
+                callback: this.spawnWaveUnit,
+                callbackScope: this,
+                loop: true
+            });
+
+            // 7. 開場立刻生成 3 架編隊攻擊目標，讓畫面不再空蕩
+            this.spawnInitialTargets();
+        }
+
+        spawnInitialTargets() {
+            const positions = [220, 400, 580];
+            positions.forEach((x) => {
+                const enemy = this.add.rectangle(x, 120, 44, 28, 0xf43f5e);
+                enemy.setStrokeStyle(3, 0xfecdd3);
+                this.physics.add.existing(enemy);
+                this.enemies.add(enemy);
+                enemy.body.setAllowGravity(false);
+                enemy.body.setVelocityY(55);
+                enemy.setData('hp', 1);
+                enemy.setData('points', 100);
+                enemy.setData('color', 0xf43f5e);
+            });
+        }
+
+        spawnWaveUnit() {
+            if (!this.alive || this.bossSpawned) return;
+
+            // 達到指定分數召喚 Boss
+            if (this.score >= GAME_CONFIG.bossTriggerScore) {
+                this.spawnBoss();
+                return;
+            }
+
+            const ex = Phaser.Math.Between(45, GAME_CONFIG.width - 45);
+            const isInterceptor = this.wave >= 2 && Math.random() > 0.55;
+            const enemy = this.add.rectangle(
+                ex, -25,
+                isInterceptor ? 32 : 42,
+                isInterceptor ? 32 : 26,
+                isInterceptor ? 0xf59e0b : 0xf43f5e
+            );
+            enemy.setStrokeStyle(2, isInterceptor ? 0xfde68a : 0xfecdd3);
+            this.physics.add.existing(enemy);
+            this.enemies.add(enemy);
+            enemy.body.setAllowGravity(false);
+            const baseSpeed = 140 + this.wave * 40 + (isInterceptor ? 70 : 0);
+            enemy.body.setVelocityY(baseSpeed);
+            if (isInterceptor) {
+                enemy.body.setVelocityX(Phaser.Math.Between(-90, 90));
+            }
+            enemy.setData('hp', isInterceptor ? 2 : 1);
+            enemy.setData('points', isInterceptor ? 150 : 100);
+            enemy.setData('color', isInterceptor ? 0xf59e0b : 0xf43f5e);
+        }
+
+        spawnBoss() {
+            this.bossSpawned = true;
+            this.wave = 3;
+            UI.updateHud(this.score, this.hp, '⚠️ FINAL BOSS');
+            UI.showGuide('⚠️ 紫晶母艦出現！閃避粉紅彈幕並集中火力擊毀它！', 5000);
+
+            const boss = this.add.rectangle(400, -40, 140, 62, 0xa855f7);
+            boss.setStrokeStyle(3, 0xf0abfc);
+            this.physics.add.existing(boss);
+            this.enemies.add(boss);
+            boss.body.setAllowGravity(false);
+            boss.body.setVelocity(130, 45);
+            boss.setData('hp', GAME_CONFIG.bossHp);
+            boss.setData('points', 1500);
+            boss.setData('isBoss', true);
+            boss.setData('color', 0xc084fc);
+
+            // Boss 定期發射扇形彈幕
+            this.bossAttackTimer = this.time.addEvent({
+                delay: 1350,
+                loop: true,
+                callback: () => {
+                    if (!this.alive || !boss.active) return;
+                    [-110, 0, 110].forEach(vx => {
+                        const eb = this.add.circle(boss.x, boss.y + 32, 7, 0xf472b6);
+                        this.physics.add.existing(eb);
+                        this.enemyBullets.add(eb);
+                        eb.body.setAllowGravity(false);
+                        eb.body.setVelocity(vx, 270);
+                    });
+                }
+            });
+        }
+
+        fireBullet() {
+            const b = this.add.rectangle(this.player.x, this.player.y - 24, 8, 22, 0x38bdf8);
+            this.physics.add.existing(b);
+            this.bullets.add(b);
+            b.body.enable = true;
+            b.body.setAllowGravity(false);
+            b.body.setVelocityY(-GAME_CONFIG.bulletSpeed);
+            SoundFX.play('shoot');
+        }
+
+        onBulletHitEnemy(bullet, enemy) {
+            bullet.destroy();
+            let ehp = (enemy.getData('hp') || 1) - 1;
+            enemy.setData('hp', ehp);
+            const color = enemy.getData('color') || 0xf43f5e;
+            window.pixiFx.burst(enemy.x, enemy.y, color, ehp <= 0 ? 22 : 8, 5);
+
+            if (ehp <= 0) {
+                const isBoss = enemy.getData('isBoss');
+                const pts = enemy.getData('points') || 100;
+                const ex = enemy.x, ey = enemy.y;
+                enemy.destroy();
+                SoundFX.play('explode');
+
+                this.score += pts;
+                if (!this.firstKillDone) {
+                    this.firstKillDone = true;
+                    UI.showGuide('✨ 擊中目標！累積 1,000 分即可召喚最終 Boss！', 3500);
+                }
+                if (this.score >= 500 && this.wave === 1) {
+                    this.wave = 2;
+                    UI.showGuide('🔥 波次 2：橘色攔截機來襲，需命中 2 次！', 3500);
+                }
+                UI.updateHud(this.score, this.hp, this.bossSpawned ? '⚠️ FINAL BOSS' : `波次 ${this.wave}`);
+
+                // 機率掉落綠色能量結晶（補血）
+                if (!isBoss && Math.random() < 0.16 && this.hp < GAME_CONFIG.maxHp) {
+                    const orb = this.add.circle(ex, ey, 9, 0x4ade80);
+                    this.physics.add.existing(orb);
+                    orb.body.setVelocityY(140);
+                    this.powerups.add(orb);
+                }
+
+                if (isBoss) {
+                    this.alive = false;
+                    this.scene.pause();
+                    UI.showGameOver(this.score, true, '成功摧毀紫晶母艦，銀河恢復和平！');
+                }
+            } else {
+                SoundFX.play('hit');
+            }
+        }
+
+        onCollectPowerup(player, orb) {
+            orb.destroy();
+            this.hp = Math.min(GAME_CONFIG.maxHp, this.hp + 1);
+            UI.updateHud(this.score, this.hp, this.bossSpawned ? '⚠️ FINAL BOSS' : `波次 ${this.wave}`);
+            SoundFX.play('heal');
+            window.pixiFx.burst(player.x, player.y, 0x4ade80, 18, 4.5);
+        }
+
+        onPlayerHitBullet(player, eb) {
+            eb.destroy();
+            this.damagePlayer();
+        }
+
+        onPlayerHitEnemy(player, enemy) {
+            if (!enemy.getData('isBoss')) enemy.destroy();
+            this.damagePlayer();
+        }
+
+        damagePlayer() {
+            if (!this.alive) return;
+            this.hp--;
+            UI.updateHud(this.score, this.hp, this.bossSpawned ? '⚠️ FINAL BOSS' : `波次 ${this.wave}`);
+            this.cameras.main.shake(220, 0.02);
+            SoundFX.play('explode');
+            window.pixiFx.burst(this.player.x, this.player.y, 0x38bdf8, 25, 6);
+
+            if (this.hp <= 0) {
+                this.alive = false;
+                this.scene.pause();
+                UI.showGameOver(this.score, false, '護盾耗盡，戰機被擊毀了！');
+            }
+        }
+
+        update(time, delta) {
+            if (!this.alive) return;
+
+            // 星空滾動
+            this.stars.forEach(s => {
+                s.y += s.getData('speed');
+                if (s.y > GAME_CONFIG.height) {
+                    s.y = 0;
+                    s.x = Math.random() * GAME_CONFIG.width;
+                }
+            });
+
+            // 戰機上下左右移動
+            const moveStep = (GAME_CONFIG.playerSpeed * delta) / 1000;
+            if (this.cursors.left.isDown || this.keyA.isDown) {
+                this.player.x = Phaser.Math.Clamp(this.player.x - moveStep, 28, GAME_CONFIG.width - 28);
+            }
+            if (this.cursors.right.isDown || this.keyD.isDown) {
+                this.player.x = Phaser.Math.Clamp(this.player.x + moveStep, 28, GAME_CONFIG.width - 28);
+            }
+            if (this.cursors.up.isDown || this.keyW.isDown) {
+                this.player.y = Phaser.Math.Clamp(this.player.y - moveStep, 60, GAME_CONFIG.height - 28);
+            }
+            if (this.cursors.down.isDown || this.keyS.isDown) {
+                this.player.y = Phaser.Math.Clamp(this.player.y + moveStep, 60, GAME_CONFIG.height - 28);
+            }
+
+            // PixiJS 引擎尾焰
+            window.pixiFx.thruster(this.player.x, this.player.y + 18);
+
+            // 發射冷卻（空白鍵或滑鼠/觸控按住）
+            this.fireCooldown -= delta;
+            if ((this.spaceKey.isDown || this.input.activePointer.isDown) && this.fireCooldown <= 0) {
+                this.fireBullet();
+                this.fireCooldown = GAME_CONFIG.fireInterval;
+            }
+
+            // 清理超出畫面的物件與更新 Boss 巡航
+            this.bullets.children.each(b => { if (b.y < -30) b.destroy(); });
+            this.enemyBullets.children.each(eb => { if (eb.y > GAME_CONFIG.height + 30) eb.destroy(); });
+            this.powerups.children.each(p => { if (p.y > GAME_CONFIG.height + 30) p.destroy(); });
+
+            this.enemies.children.each(e => {
+                if (e.getData('isBoss')) {
+                    if (e.y >= 130) e.body.setVelocityY(0);
+                    if (e.x < 95) e.body.setVelocityX(145);
+                    if (e.x > GAME_CONFIG.width - 95) e.body.setVelocityX(-145);
+                } else {
+                    if (e.x < 30 || e.x > GAME_CONFIG.width - 30) {
+                        e.body.setVelocityX(-e.body.velocity.x);
+                    }
+                    if (e.y > GAME_CONFIG.height + 35) e.destroy();
+                }
+            });
+        }
+    }
+
+    /**
+     * =========================================================
+     * 6. 初始化雙框架與按鈕事件綁定
+     * =========================================================
+     */
+    let phaserGame = null;
+
+    function launchGame() {
+        window.pixiFx.clear();
+        UI.startPlaying();
+        if (phaserGame.scene.isPaused('SpaceShooterScene')) {
+            phaserGame.scene.resume('SpaceShooterScene');
+        }
+        phaserGame.scene.start('SpaceShooterScene');
+    }
+
+    window.addEventListener('load', () => {
+        window.pixiFx = new PixiFxLayer('pixi-layer');
+
+        phaserGame = new Phaser.Game({
+            type: Phaser.AUTO,
+            parent: 'phaser-layer',
+            width: GAME_CONFIG.width,
+            height: GAME_CONFIG.height,
+            backgroundColor: '#050814',
+            physics: {
+                default: 'arcade',
+                arcade: { debug: false }
+            },
+            scale: {
+                mode: Phaser.Scale.FIT,
+                autoCenter: Phaser.Scale.CENTER_BOTH
+            },
+            scene: [SpaceShooterScene]
+        });
+
+        // 啟動時先暫停在開始畫面後方，等玩家按下「開始出擊」
+        phaserGame.events.once('ready', () => {
+            phaserGame.scene.pause('SpaceShooterScene');
+        });
+
+        document.getElementById('btn-start').onclick = launchGame;
+        document.getElementById('btn-restart').onclick = launchGame;
+        document.getElementById('btn-pause-restart').onclick = launchGame;
+        document.getElementById('btn-go-restart').onclick = launchGame;
+
+        document.getElementById('btn-pause').onclick = () => {
+            phaserGame.scene.pause('SpaceShooterScene');
+            UI.pauseScreen.classList.remove('hidden');
+        };
+        document.getElementById('btn-resume').onclick = () => {
+            phaserGame.scene.resume('SpaceShooterScene');
+            UI.pauseScreen.classList.add('hidden');
+        };
+
+        const btnSound = document.getElementById('btn-sound');
+        btnSound.onclick = () => {
+            SoundFX.enabled = !SoundFX.enabled;
+            btnSound.textContent = SoundFX.enabled ? '🔊 音效：開' : '🔇 音效：關';
+        };
+    });
+    </script>
+</body>
+</html>
